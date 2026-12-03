@@ -172,6 +172,12 @@ You should see the TestCollab tools listed. Try: *"Show me all test cases"*.
 
 See [Use Cases](docs/use_cases.md) for detailed workflows.
 
+## Skill for coding agents
+
+The [`testcollab-qa` skill](https://github.com/TCSoftInc/testcollab-agent-skills) teaches Claude Code, Codex and Hermes Agent to do test work with these tools. The agent runs a test plan that exists, or it tests a new feature or a change in up to three rounds: first the test cases of the feature, then the test cases of other features that the change can affect, then the full set. It reports each result with evidence on its steps.
+
+Install the skill with one line from that repository. The procedure that the skill follows is in the guide for agents: https://testcollab.com/agents.md
+
 ## Execute a plan through MCP
 
 Create a tagged plan using the existing creation flow:
