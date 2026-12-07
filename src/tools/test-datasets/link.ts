@@ -52,6 +52,16 @@ export function stepParameters(testCase: ApiRecord): string[] {
   return [...names.values()];
 }
 
+// tc-api answers 404 for an ID that does not exist or that the caller cannot see.
+export async function getRecord(client: TestCollabApiClient, path: string, notFound: string): Promise<ApiRecord> {
+  try {
+    return await client.request<ApiRecord>("GET", path);
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("API request failed: 404")) throw new Error(notFound);
+    throw error;
+  }
+}
+
 export function unmatchedWarnings(parameters: string[], columns: string[]): string[] {
   const known = new Set(columns.map(key));
   return parameters.filter(name => !known.has(key(name)))
@@ -63,10 +73,9 @@ export function unmatchedWarnings(parameters: string[], columns: string[]): stri
 // endpoint cannot replace a linked dataset either: it fails while deleting the old link.
 // Returns the case's parameters.
 export async function checkTestCase(client: TestCollabApiClient, projectId: number, testCaseId: number, datasetId?: number): Promise<string[]> {
-  const testCase = await client.request<ApiRecord>("GET", `/testcases/${testCaseId}?project=${projectId}&parse_rs=1`);
-  if (Number(testCase?.id) !== testCaseId || relationId(testCase.project) !== projectId) {
-    throw new Error(`Test case ${testCaseId} was not found in project ${projectId}`);
-  }
+  const notFound = `Test case ${testCaseId} was not found in project ${projectId}`;
+  const testCase = await getRecord(client, `/testcases/${testCaseId}?project=${projectId}&parse_rs=1`, notFound);
+  if (Number(testCase?.id) !== testCaseId || relationId(testCase.project) !== projectId) throw new Error(notFound);
   const parameters = stepParameters(testCase);
   if (!parameters.length) {
     throw new Error(`Test case ${testCaseId} has no {{parameter}} in its steps. Write the dataset columns into its steps as placeholders, for example {{username}}, with update_test_case, then link the dataset.`);
@@ -85,10 +94,9 @@ export async function linkDataset(client: TestCollabApiClient, projectId: number
 
 export async function handleLinkTestDataset(args: unknown) {
   return handleTool(linkTestDatasetSchema, args, async (input, client, projectId) => {
-    const dataset = await client.request<ApiRecord>("GET", `/testdatasets/${input.test_dataset_id}?project=${projectId}`);
-    if (Number(dataset?.id) !== input.test_dataset_id || relationId(dataset.project) !== projectId) {
-      throw new Error(`Test dataset ${input.test_dataset_id} was not found in project ${projectId}`);
-    }
+    const notFound = `Test dataset ${input.test_dataset_id} was not found in project ${projectId}`;
+    const dataset = await getRecord(client, `/testdatasets/${input.test_dataset_id}?project=${projectId}`, notFound);
+    if (Number(dataset?.id) !== input.test_dataset_id || relationId(dataset.project) !== projectId) throw new Error(notFound);
     const parameters = await checkTestCase(client, projectId, input.test_case_id, input.test_dataset_id);
     await linkDataset(client, projectId, input.test_case_id, input.test_dataset_id);
     const columns = jsonList(dataset.parameters).filter(column => !column.deleted).map(column => String(column.field));

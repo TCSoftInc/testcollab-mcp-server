@@ -150,7 +150,7 @@ describe("create_test_dataset", () => {
     const foreignCase = unpack(await create({ name: "Foreign", columns: ["username"], rows: [["1"]], test_case_id: 1800 }));
     expect(foreignCase.error.message).toBe("Test case 1800 was not found in project 8");
     const missingCase = unpack(await create({ name: "Missing", columns: ["username"], rows: [["1"]], test_case_id: 404 }));
-    expect(missingCase.error.message).toContain("404");
+    expect(missingCase.error.message).toBe("Test case 404 was not found in project 8");
     expect(writes()).toEqual([]);
   });
 
@@ -189,6 +189,7 @@ describe("link_test_dataset", () => {
     expect(unpack(await link({ test_case_id: 2, test_dataset_id: 3 })).error.message).toContain('already has test dataset "fff" (ID 1)');
     datasets.set(5, { id: 5, name: "Elsewhere", project: { id: 9 }, parameters: [] });
     expect(unpack(await link({ test_case_id: 1725, test_dataset_id: 5 })).error.message).toBe("Test dataset 5 was not found in project 8");
+    expect(unpack(await link({ test_case_id: 1725, test_dataset_id: 404 })).error.message).toBe("Test dataset 404 was not found in project 8");
     expect(writes()).toEqual([]);
   });
 
