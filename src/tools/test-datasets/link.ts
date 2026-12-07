@@ -53,7 +53,7 @@ export function stepParameters(testCase: ApiRecord): string[] {
 }
 
 // tc-api answers 404 for an ID that does not exist or that the caller cannot see.
-export async function getRecord(client: TestCollabApiClient, path: string, notFound: string): Promise<ApiRecord> {
+async function getRecord(client: TestCollabApiClient, path: string, notFound: string): Promise<ApiRecord> {
   try {
     return await client.request<ApiRecord>("GET", path);
   } catch (error) {
