@@ -140,6 +140,8 @@ You should see the TestCollab tools listed. Try: *"Show me all test cases"*.
 | **get_test_case_reviews** | Read review status, author, reviewer, comments and case links for one case or a project |
 | **create_test_case** | Create a test case with steps, tags, custom fields |
 | **update_test_case** | Update any test case field |
+| **create_test_dataset** | Create a test dataset (columns and rows) and optionally link it to a test case |
+| **link_test_dataset** | Link an existing test dataset to a test case |
 | **list_test_plans** | List test plans with filtering/sorting (including release ID/title filters) |
 | **get_test_plan** | Fetch one test plan with included test cases count, configurations, runs, current progress status, and release info |
 | **create_test_plan** | Create a test plan with cases selected by IDs, selectors, or tag ID/name; preserve default assignees unless overridden |
@@ -332,6 +334,45 @@ Links use the app host of `TC_API_URL`: `https://api.testcollab.io` and
 links to `http://localhost:8080`. For any other API host, `url` is null.
 
 See [review feedback design and QA](docs/features/mcp-test-case-review-feedback.md).
+
+## Add test data to a test case
+
+A test dataset is a table of test data. A test case with a dataset runs once per row,
+and each `{{column}}` placeholder in its steps and expected results shows the value of
+that row. First write the placeholders into the steps with `create_test_case` or
+`update_test_case`:
+
+```json
+{"title":"Sign in","steps":[{"step":"Sign in as {{username}} with {{password}}","expected_result":"The dashboard greets {{username}}"}]}
+```
+
+Then create the dataset and link it to the case in one call with `create_test_dataset`.
+`columns` holds the column names (without braces). Each row holds one value per column,
+in column order:
+
+```json
+{"name":"Sign-in users","columns":["username","password"],"rows":[["alice","secret-1"],["bob","secret-2"]],"test_case_id":1724}
+```
+
+The response holds the dataset ID. To give another test case the same data, link that ID
+with `link_test_dataset`:
+
+```json
+{"test_case_id":1725,"test_dataset_id":12}
+```
+
+Rules:
+
+- A dataset name is unique in a project. A name that exists is refused, and the error
+  gives the ID of the dataset that has it.
+- A test case has one dataset. A case that already has another dataset is refused.
+- The steps of the case must use at least one `{{placeholder}}`. TestCollab removes the
+  dataset from a case whose steps have no placeholder when the case is saved.
+- `warnings` lists placeholders of the case that match no column. Column names match the
+  placeholders without regard to case.
+- Values are stored as text. Test datasets must be included in your TestCollab plan.
+
+See [test dataset design and QA](docs/features/mcp-test-datasets.md).
 
 ## Local Development Setup
 

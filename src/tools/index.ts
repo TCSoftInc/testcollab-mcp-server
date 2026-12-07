@@ -63,6 +63,14 @@ import {
   reorderSuitesSchema,
   handleReorderSuites,
 } from "./suites/index.js";
+import {
+  createTestDatasetTool,
+  createTestDatasetSchema,
+  handleCreateTestDataset,
+  linkTestDatasetTool,
+  linkTestDatasetSchema,
+  handleLinkTestDataset,
+} from "./test-datasets/index.js";
 import { handleProjectContext, resolveProjectId } from "../resources/project-context.js";
 
 // ============================================================================
@@ -468,6 +476,27 @@ Example - patch a single step:
     getTestCaseReviewsSchema.shape,
     async (args) => {
       return handleGetTestCaseReviews(args);
+    }
+  );
+
+  // -------------------------------------------------------------------------
+  // create_test_dataset, link_test_dataset (TCV-7234)
+  // -------------------------------------------------------------------------
+  server.tool(
+    createTestDatasetTool.name,
+    createTestDatasetTool.description,
+    createTestDatasetSchema.shape,
+    async (args) => {
+      return handleCreateTestDataset(args);
+    }
+  );
+
+  server.tool(
+    linkTestDatasetTool.name,
+    linkTestDatasetTool.description,
+    linkTestDatasetSchema.shape,
+    async (args) => {
+      return handleLinkTestDataset(args);
     }
   );
 

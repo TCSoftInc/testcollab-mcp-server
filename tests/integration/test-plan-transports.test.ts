@@ -75,12 +75,17 @@ beforeEach(async () => {
         "/testplantestcases": [{ id: 50, test_case: { id: 10, title: "Sign in" } }],
         "/testplanconfigurations": [],
         "/testdatasets/getLatest": [dataset],
+        // TCV-7234: dataset tool reads.
+        "/testdatasets": [],
+        "/testdatasets/7": { ...dataset, project: { id: 8 } },
+        "/testcases/10": { id: 10, project: { id: 8 }, steps_parsed: [{ step: "Sign in as {{username}}", expected_result: "Home" }] },
       };
       if (!(url.pathname in data)) { res.statusCode = 404; res.end("{}"); return; }
       res.end(JSON.stringify(data[url.pathname]));
     } else {
       writes.push({ path: url.pathname, body, contentType: String(req.headers["content-type"]) });
       if (url.pathname === "/upload") { res.end(JSON.stringify([{ id: nextFileId++ }])); return; }
+      if (url.pathname === "/testdatasets") { res.end(JSON.stringify({ id: 11, ...JSON.parse(body) })); return; }
       if (url.pathname === "/executedtestcases/90") Object.assign(execution, JSON.parse(body));
       if (url.pathname.endsWith("/updateAttachments")) execution.attachments = [...(execution.attachments || []), ...JSON.parse(body).attachments.map((id: number) => ({ id }))];
       res.end(JSON.stringify(url.pathname === "/executedtestcases/90" ? execution : { status: true }));
@@ -235,6 +240,29 @@ it("stdio project review lookup retains a rejected edit and its earlier approved
   expect(data.testCases[0].latestReview.comments[0].text).toBe("Add the error step");
   expect(data.testCases[0].history.map((round: ApiRecord) => round.status)).toEqual(["approved"]);
   expect(writes).toHaveLength(0);
+}, 10000);
+
+// TCV-7234: create a dataset and link one to a case through a real stdio client.
+it("stdio discovers the dataset tools, creates a dataset and links a dataset to a case", async () => {
+  client = new Client({ name: "tcv7234-test", version: "1" });
+  await client.connect(new StdioClientTransport({
+    command: process.execPath, args: ["--import", "tsx", "src/index.ts"],
+    env: { ...process.env as Record<string, string>, TC_API_TOKEN: "transport-fixture-token", TC_API_URL: apiUrl, TC_DEFAULT_PROJECT: "8" },
+    stderr: "pipe",
+  }));
+  const discovered = (await client.listTools()).tools;
+  expect(Object.keys(discovered.find(tool => tool.name === "create_test_dataset")!.inputSchema.properties!)).toEqual(["project_id", "name", "columns", "rows", "test_case_id"]);
+  expect(Object.keys(discovered.find(tool => tool.name === "link_test_dataset")!.inputSchema.properties!)).toEqual(["project_id", "test_case_id", "test_dataset_id"]);
+  const created = await client.callTool({ name: "create_test_dataset", arguments: { name: "Accounts", columns: ["username"], rows: [["alice"], ["bob"]] } });
+  expect(created.isError).not.toBe(true);
+  expect(JSON.parse((created.content as any)[0].text).testDataset).toEqual({ id: 11, name: "Accounts", columns: ["username"], rowCount: 2 });
+  const linked = await client.callTool({ name: "link_test_dataset", arguments: { test_case_id: 10, test_dataset_id: 7 } });
+  expect(linked.isError).not.toBe(true);
+  expect(JSON.parse((linked.content as any)[0].text).warnings).toEqual([]);
+  expect(writes.map(write => [write.path, JSON.parse(write.body)])).toEqual([
+    ["/testdatasets", { project: 8, name: "Accounts", parameters: [{ key: 1, field: "username", deleted: false }], datarows: [{ 1: "alice" }, { 1: "bob" }] }],
+    ["/testdatasets/link", { project: 8, testcase: 10, testdataset: [7] }],
+  ]);
 }, 10000);
 
 // TCV-7109: the HTTP transport is disabled; its server is archived in archive/http-server.ts.
