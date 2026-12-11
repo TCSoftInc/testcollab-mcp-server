@@ -79,6 +79,8 @@ beforeEach(async () => {
         "/testdatasets": [],
         "/testdatasets/7": { ...dataset, project: { id: 8 } },
         "/testcases/10": { id: 10, project: { id: 8 }, steps_parsed: [{ step: "Sign in as {{username}}", expected_result: "Home" }] },
+        // TCV-7246: no column of dataset 7 matches this placeholder.
+        "/testcases/11": { id: 11, project: { id: 8 }, steps_parsed: [{ step: "Type {{email}}", expected_result: "Sent" }] },
       };
       if (!(url.pathname in data)) { res.statusCode = 404; res.end("{}"); return; }
       res.end(JSON.stringify(data[url.pathname]));
@@ -259,6 +261,9 @@ it("stdio discovers the dataset tools, creates a dataset and links a dataset to 
   const linked = await client.callTool({ name: "link_test_dataset", arguments: { test_case_id: 10, test_dataset_id: 7 } });
   expect(linked.isError).not.toBe(true);
   expect(JSON.parse((linked.content as any)[0].text).warnings).toEqual([]);
+  const unmatched = await client.callTool({ name: "link_test_dataset", arguments: { test_case_id: 11, test_dataset_id: 7 } });
+  expect(unmatched.isError).toBe(true);
+  expect(JSON.parse((unmatched.content as any)[0].text).error.message).toContain("Test case 11 has no {{parameter}} that matches a dataset column. Its steps use {{email}}, and the dataset has these columns: Username.");
   expect(writes.map(write => [write.path, JSON.parse(write.body)])).toEqual([
     ["/testdatasets", { project: 8, name: "Accounts", parameters: [{ key: 1, field: "username", deleted: false }], datarows: [{ 1: "alice" }, { 1: "bob" }] }],
     ["/testdatasets/link", { project: 8, testcase: 10, testdataset: [7] }],

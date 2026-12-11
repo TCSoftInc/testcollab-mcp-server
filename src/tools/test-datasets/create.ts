@@ -43,6 +43,7 @@ export const createTestDatasetTool = {
   description: `Create a test dataset (a table of test data) and optionally link it to a test case.
 A test case with a dataset runs once per row: each {{column}} placeholder in its steps and expected results shows that row's value. Write the placeholders into the steps first (create_test_case or update_test_case), then create the dataset with test_case_id.
 Dataset names are unique in a project, and a test case has one dataset. To give more test cases the same data, link the returned dataset ID with link_test_dataset.
+A test case whose placeholders match none of the columns is refused, and no dataset is created.
 warnings lists placeholders of the linked case that match no column.`,
 };
 
@@ -50,7 +51,7 @@ export async function handleCreateTestDataset(args: unknown) {
   return handleTool(createTestDatasetSchema, args, async (input, client, projectId) => {
     checkTable(input.columns, input.rows);
     // Check the case before the dataset exists, so a refused link leaves nothing behind.
-    const parameters = input.test_case_id ? await checkTestCase(client, projectId, input.test_case_id) : [];
+    const parameters = input.test_case_id ? await checkTestCase(client, projectId, input.test_case_id, input.columns) : [];
     const query = new URLSearchParams({ project: String(projectId), name: input.name, _limit: "1" });
     const found = await client.request<ApiRecord[]>("GET", `/testdatasets?${query}`);
     const existing = Array.isArray(found) ? found[0] : undefined;

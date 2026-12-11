@@ -16,7 +16,7 @@ database, permission or UI change was needed.
 | Check the case (when a case is given) | `GET /testcases/:id?project=&parse_rs=1` | The case must be in the project and its steps must use a `{{placeholder}}` |
 | Check the case's dataset | `GET /testdatasets/getLatest?project=&testcase=` | A case that has another dataset is refused |
 | Check the name (create) | `GET /testdatasets?project=&name=&_limit=1` | A name that exists is refused with the ID of its dataset |
-| Read the dataset (link) | `GET /testdatasets/:id?project=` | The dataset must be in the project; its columns give the warnings |
+| Read the dataset (link) | `GET /testdatasets/:id?project=` | The dataset must be in the project; one of its columns must match a placeholder, and the other placeholders give the warnings |
 | Create | `POST /testdatasets` | `testdatasetAdd` permission, `testDataSets` plan feature, `test_datasets` flag |
 | Link | `POST /testdatasets/link` | `testdatasetEdit` permission, `testDataSets` plan feature |
 
@@ -46,9 +46,16 @@ null are stored as text (null as an empty string), as the web app stores them.
   one link and cannot replace a link: on Strapi beta.11 its delete of the old link
   fails with "Undefined binding(s) detected", and the old link stays. The tool
   names the linked dataset instead. Linking the same dataset again succeeds.
-- **Placeholders without a column are warnings.** The Run screen matches
+- **A case whose placeholders match no column is refused (TCV-7246).** The web app
+  offers a dataset to a case only when they share a column name
+  (`TestDatasetSelector.js` in tc-ui-v2), and a run of such a case would show every
+  placeholder as written. The error lists the placeholders and the columns. With
+  `test_case_id`, `create_test_dataset` checks its `columns` before the create, so a
+  refused call creates no dataset.
+- **Other placeholders without a column are warnings.** The Run screen matches
   `{{name}}` to a column without regard to case and shows an unmatched placeholder
-  as written. The tools return such placeholders in `warnings` and still link.
+  as written. When at least one placeholder matches, the tools return the others in
+  `warnings` and still link.
 - **The name check runs first.** tc-api refuses a duplicate name per project (it
   renames a duplicate that starts with "Untitled"). The tool looks the name up
   first and returns the ID of the dataset that has it, so an agent can link that
@@ -82,5 +89,7 @@ Use a project on a plan with test datasets (Elite or Enterprise).
    `link_test_dataset` with the dataset ID. Expect one warning for `{{email}}`.
 4. Expect refusals with no change for: a dataset name that the project already
    has (the error gives the dataset ID), a case whose steps have no placeholder, a case
-   that already has another dataset, a dataset or case of another project, a row
-   with too few values, and two columns that differ only in case.
+   whose placeholders match none of the dataset columns (a case that uses only
+   `{{email}}` with this dataset), a case that already has another dataset, a dataset
+   or case of another project, a row with too few values, and two columns that differ
+   only in case.

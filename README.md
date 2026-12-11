@@ -377,6 +377,8 @@ Rules:
 - A test case has one dataset. A case that already has another dataset is refused.
 - The steps of the case must use at least one `{{placeholder}}`. TestCollab removes the
   dataset from a case whose steps have no placeholder when the case is saved.
+- At least one placeholder must match a dataset column. A case whose placeholders match
+  none of the columns is refused, and the error lists the placeholders and the columns.
 - `warnings` lists placeholders of the case that match no column. Column names match the
   placeholders without regard to case.
 - `update_test_dataset` returns the removed columns in `warnings`. Steps that still use a

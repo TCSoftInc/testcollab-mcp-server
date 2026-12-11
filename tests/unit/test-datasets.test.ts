@@ -25,6 +25,8 @@ const reset = {
 };
 const plain = { id: 1726, project, steps: [{ step: "Open the home page", expected_result: "It loads" }], steps_parsed: [{ step: "Open the home page", expected_result: "It loads" }] };
 const otherProjectCase = { id: 1800, project: { id: 9 }, steps_parsed: [{ step: "{{username}}" }] };
+// TCV-7246: the steps use a placeholder, but the datasets of these tests have no column of that name.
+const contact = { id: 1729, project, steps_parsed: [{ step: "Type {{email}}", expected_result: "A mail goes to {{Email}}" }] };
 const users = { id: 3, name: "Users", project, parameters: [{ key: 1, field: "username", deleted: false }, { key: 2, field: "old", deleted: true }], datarows: [{ 1: "alice" }] };
 // TCV-7247: a dataset the web app's dataset page edited; it keeps a removed column as deleted.
 const logins = () => ({
@@ -51,7 +53,7 @@ beforeEach(() => {
   calls = [];
   createReply = undefined;
   linkReply = undefined;
-  const cases = new Map<number, ApiRecord>([[2, { ...signIn, id: 2 }], [1724, signIn], [1725, reset], [1726, plain], [1800, otherProjectCase]]);
+  const cases = new Map<number, ApiRecord>([[2, { ...signIn, id: 2 }], [1724, signIn], [1725, reset], [1726, plain], [1729, contact], [1800, otherProjectCase]]);
   vi.stubGlobal("fetch", vi.fn(async (address: string, options: RequestInit) => {
     const url = new URL(address);
     const method = options.method || "GET";
@@ -168,6 +170,9 @@ describe("create_test_dataset", () => {
     expect(foreignCase.error.message).toBe("Test case 1800 was not found in project 8");
     const missingCase = unpack(await create({ name: "Missing", columns: ["username"], rows: [["1"]], test_case_id: 404 }));
     expect(missingCase.error.message).toBe("Test case 404 was not found in project 8");
+    // TCV-7246
+    const unmatchedCase = unpack(await create({ name: "Unmatched", columns: ["username", "password"], rows: [["1", "2"]], test_case_id: 1729 }));
+    expect(unmatchedCase.error.message).toBe("Test case 1729 has no {{parameter}} that matches a dataset column. Its steps use {{email}}, and the dataset has these columns: username, password. Write a dataset column into its steps as a placeholder with update_test_case, or use a dataset whose columns match its placeholders.");
     expect(writes()).toEqual([]);
   });
 
@@ -207,6 +212,14 @@ describe("link_test_dataset", () => {
     datasets.set(5, { id: 5, name: "Elsewhere", project: { id: 9 }, parameters: [] });
     expect(unpack(await link({ test_case_id: 1725, test_dataset_id: 5 })).error.message).toBe("Test dataset 5 was not found in project 8");
     expect(unpack(await link({ test_case_id: 1725, test_dataset_id: 404 })).error.message).toBe("Test dataset 404 was not found in project 8");
+    expect(writes()).toEqual([]);
+  });
+
+  // TCV-7246: the web app offers a dataset to a case only when they share a column name.
+  it("refuses a dataset whose columns match none of the placeholders of the case", async () => {
+    const result = await link({ test_case_id: 1729, test_dataset_id: 3 });
+    expect(result.isError).toBe(true);
+    expect(unpack(result).error.message).toBe("Test case 1729 has no {{parameter}} that matches a dataset column. Its steps use {{email}}, and the dataset has these columns: username. Write a dataset column into its steps as a placeholder with update_test_case, or use a dataset whose columns match its placeholders.");
     expect(writes()).toEqual([]);
   });
 
