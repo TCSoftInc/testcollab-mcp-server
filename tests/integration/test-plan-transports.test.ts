@@ -272,6 +272,24 @@ it("stdio discovers the dataset tools, creates a dataset and links a dataset to 
   ]);
 }, 10000);
 
+// TCV-7234: unlink a dataset from a test case through a real stdio client.
+it("stdio discovers unlink_test_dataset and unlinks with numeric IDs", async () => {
+  client = new Client({ name: "tcv7234-unlink-test", version: "1" });
+  await client.connect(new StdioClientTransport({
+    command: process.execPath, args: ["--import", "tsx", "src/index.ts"],
+    env: { ...process.env as Record<string, string>, TC_API_TOKEN: "transport-fixture-token", TC_API_URL: apiUrl, TC_DEFAULT_PROJECT: "8" },
+    stderr: "pipe",
+  }));
+  const tool = (await client.listTools()).tools.find(tool => tool.name === "unlink_test_dataset")!;
+  expect(Object.keys(tool.inputSchema.properties!)).toEqual(["project_id", "test_case_id", "test_dataset_id"]);
+  const unlinked = await client.callTool({ name: "unlink_test_dataset", arguments: { test_case_id: 10, test_dataset_id: 7 } });
+  expect(unlinked.isError).not.toBe(true);
+  expect(JSON.parse((unlinked.content as any)[0].text).unlinkedTestDataset).toEqual({ id: 7, name: "Users" });
+  expect(writes.map(write => [write.path, JSON.parse(write.body)])).toEqual([
+    ["/testdatasets/unlink", { project: 8, testcase: 10, testdataset: [7] }],
+  ]);
+}, 10000);
+
 // TCV-7247: rename a dataset and replace its table through a real stdio client.
 it("stdio discovers update_test_dataset and sends the new table with the stored column key", async () => {
   client = new Client({ name: "tcv7247-test", version: "1" });

@@ -20,7 +20,7 @@ export const linkTestDatasetSchema = z.object({
 export const linkTestDatasetTool = {
   name: "link_test_dataset",
   description: `Link an existing test dataset to a test case, for example one dataset that several test cases share.
-The test case's steps must use the dataset's columns as {{column}} placeholders. A case whose placeholders match none of the columns is refused. A test case has one dataset, so a case that already has another dataset is refused.
+The test case's steps must use the dataset's columns as {{column}} placeholders. A case whose placeholders match none of the columns is refused. A test case has one dataset, so a case that already has another dataset is refused. To replace it, unlink it with unlink_test_dataset first.
 warnings lists placeholders that match no column.`,
 };
 
@@ -70,6 +70,14 @@ export async function getDataset(client: TestCollabApiClient, projectId: number,
   return dataset;
 }
 
+// TCV-7234: a test case of another project counts as missing.
+export async function getTestCase(client: TestCollabApiClient, projectId: number, testCaseId: number): Promise<ApiRecord> {
+  const notFound = `Test case ${testCaseId} was not found in project ${projectId}`;
+  const testCase = await getRecord(client, `/testcases/${testCaseId}?project=${projectId}&parse_rs=1`, notFound);
+  if (Number(testCase?.id) !== testCaseId || relationId(testCase.project) !== projectId) throw new Error(notFound);
+  return testCase;
+}
+
 export function unmatchedWarnings(parameters: string[], columns: string[]): string[] {
   const known = new Set(columns.map(key));
   return parameters.filter(name => !known.has(key(name)))
@@ -81,17 +89,14 @@ export function unmatchedWarnings(parameters: string[], columns: string[]): stri
 // endpoint cannot replace a linked dataset either: it fails while deleting the old link.
 // At least one parameter must match one of the dataset's columns. Returns the case's parameters.
 export async function checkTestCase(client: TestCollabApiClient, projectId: number, testCaseId: number, columns: string[], datasetId?: number): Promise<string[]> {
-  const notFound = `Test case ${testCaseId} was not found in project ${projectId}`;
-  const testCase = await getRecord(client, `/testcases/${testCaseId}?project=${projectId}&parse_rs=1`, notFound);
-  if (Number(testCase?.id) !== testCaseId || relationId(testCase.project) !== projectId) throw new Error(notFound);
-  const parameters = stepParameters(testCase);
+  const parameters = stepParameters(await getTestCase(client, projectId, testCaseId));
   if (!parameters.length) {
     throw new Error(`Test case ${testCaseId} has no {{parameter}} in its steps. Write the dataset columns into its steps as placeholders, for example {{username}}, with update_test_case, then link the dataset.`);
   }
   const linked = await client.request<ApiRecord[]>("GET", `/testdatasets/getLatest?project=${projectId}&testcase=${testCaseId}`);
   const other = (Array.isArray(linked) ? linked : []).find(dataset => dataset && Number(dataset.id) !== datasetId);
   if (other) {
-    throw new Error(`Test case ${testCaseId} already has test dataset "${other.name}" (ID ${other.id}). A test case has one dataset; remove that one in TestCollab first.`);
+    throw new Error(`Test case ${testCaseId} already has test dataset "${other.name}" (ID ${other.id}). A test case has one dataset; unlink that one with unlink_test_dataset first.`);
   }
   // TCV-7246: the web app offers a dataset to a case only when they share a column name
   // (tc-ui-v2 TestDatasets/TestDatasetSelector.js). A run shows a placeholder with no

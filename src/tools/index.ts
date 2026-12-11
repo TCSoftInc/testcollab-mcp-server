@@ -70,6 +70,9 @@ import {
   linkTestDatasetTool,
   linkTestDatasetSchema,
   handleLinkTestDataset,
+  unlinkTestDatasetTool,
+  unlinkTestDatasetSchema,
+  handleUnlinkTestDataset,
   updateTestDatasetTool,
   updateTestDatasetSchema,
   handleUpdateTestDataset,
@@ -506,6 +509,16 @@ Example - patch a single step:
     linkTestDatasetSchema.shape,
     async (args) => {
       return handleLinkTestDataset(args);
+    }
+  );
+
+  // TCV-7234: unlink_test_dataset
+  server.tool(
+    unlinkTestDatasetTool.name,
+    unlinkTestDatasetTool.description,
+    unlinkTestDatasetSchema.shape,
+    async (args) => {
+      return handleUnlinkTestDataset(args);
     }
   );
 

@@ -1,11 +1,13 @@
 // TCV-7234: create a test dataset with rows and link datasets to test cases, against
 // API shapes recorded from a local tc-api. TCV-7247: rename a dataset and replace its table.
 // TCV-7248: get a dataset by ID or through its test case, and list a project's datasets.
+// TCV-7234: unlink a dataset from a test case.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runWithContext } from "../../src/context.js";
 import { handleCreateTestDataset, createTestDatasetSchema } from "../../src/tools/test-datasets/create.js";
 import { handleLinkTestDataset, stepParameters } from "../../src/tools/test-datasets/link.js";
 import { handleUpdateTestDataset, updateTestDatasetSchema } from "../../src/tools/test-datasets/update.js";
+import { handleUnlinkTestDataset, unlinkTestDatasetSchema } from "../../src/tools/test-datasets/unlink.js";
 import { getTestDatasetSchema, handleGetTestDataset, handleListTestDatasets, listTestDatasetsSchema } from "../../src/tools/test-datasets/get.js";
 import { relationId, type ApiRecord, type ToolResult } from "../../src/tools/test-plans/shared.js";
 
@@ -42,10 +44,12 @@ let links: Map<number, number[]>;
 let calls: Array<{ method: string; url: URL; body: any }>;
 let createReply: unknown;
 let linkReply: unknown;
+let unlinkReply: unknown;
 
 const unpack = (result: ToolResult) => JSON.parse(result.content[0]!.text);
 const create = (args: unknown) => runWithContext(context, () => handleCreateTestDataset(args));
 const link = (args: unknown) => runWithContext(context, () => handleLinkTestDataset(args));
+const unlink = (args: unknown) => runWithContext(context, () => handleUnlinkTestDataset(args));
 const update = (args: unknown) => runWithContext(context, () => handleUpdateTestDataset(args));
 const get = (args: unknown) => runWithContext(context, () => handleGetTestDataset(args));
 const list = (args: unknown) => runWithContext(context, () => handleListTestDatasets(args));
@@ -57,6 +61,7 @@ beforeEach(() => {
   calls = [];
   createReply = undefined;
   linkReply = undefined;
+  unlinkReply = undefined;
   const cases = new Map<number, ApiRecord>([[2, { ...signIn, id: 2 }], [1724, signIn], [1725, reset], [1726, plain], [1729, contact], [1800, otherProjectCase]]);
   vi.stubGlobal("fetch", vi.fn(async (address: string, options: RequestInit) => {
     const url = new URL(address);
@@ -96,6 +101,13 @@ beforeEach(() => {
       if (linkReply !== undefined) return reply(linkReply);
       links.set(body.testcase, body.testdataset);
       return reply({ status: true, message: "Datasets linked" });
+    }
+    // TCV-7234: tc-api removes only the links whose dataset ID is in the list (includes(), so
+    // strict types), and answers success when it removes nothing.
+    if (method === "POST" && url.pathname === "/testdatasets/unlink") {
+      if (unlinkReply !== undefined) return reply(unlinkReply);
+      links.set(body.testcase, (links.get(body.testcase) || []).filter(datasetId => !body.testdataset.includes(datasetId)));
+      return reply({ status: true, message: "Datasets unlinked" });
     }
     // TCV-7247: tc-api's two refusals of an update (api/testdataset/services/Testdataset.js).
     if (method === "PUT" && url.pathname.startsWith("/testdatasets/")) {
@@ -176,7 +188,7 @@ describe("create_test_dataset", () => {
     const plainCase = unpack(await create({ name: "Plain", columns: ["x"], rows: [["1"]], test_case_id: 1726 }));
     expect(plainCase.error.message).toContain("Test case 1726 has no {{parameter}} in its steps");
     const linkedCase = unpack(await create({ name: "Second", columns: ["user"], rows: [["1"]], test_case_id: 2 }));
-    expect(linkedCase.error.message).toBe('Test case 2 already has test dataset "fff" (ID 1). A test case has one dataset; remove that one in TestCollab first.');
+    expect(linkedCase.error.message).toBe('Test case 2 already has test dataset "fff" (ID 1). A test case has one dataset; unlink that one with unlink_test_dataset first.');
     const foreignCase = unpack(await create({ name: "Foreign", columns: ["username"], rows: [["1"]], test_case_id: 1800 }));
     expect(foreignCase.error.message).toBe("Test case 1800 was not found in project 8");
     const missingCase = unpack(await create({ name: "Missing", columns: ["username"], rows: [["1"]], test_case_id: 404 }));
@@ -239,6 +251,69 @@ describe("link_test_dataset", () => {
     const result = await link({ test_case_id: 1725, test_dataset_id: 3 });
     expect(result.isError).toBe(true);
     expect(unpack(result).error.message).toBe("Your company plan does not have this feature");
+  });
+});
+
+describe("unlink_test_dataset", () => {
+  it("unlinks the dataset of a case with numeric IDs and warns about the placeholders that remain", async () => {
+    const result = await unlink({ test_case_id: 2, test_dataset_id: 1 });
+    expect(result.isError).toBeUndefined();
+    expect(unpack(result)).toEqual({
+      testCaseId: 2,
+      unlinkedTestDataset: { id: 1, name: "fff" },
+      warnings: ["The steps still use {{username}}, {{password}}. Without a dataset, a run shows them as written. Remove them with update_test_case, or link another dataset with link_test_dataset."],
+    });
+    expect(calls.find(call => call.method === "POST")!.body).toEqual({ project: 8, testcase: 2, testdataset: [1] });
+    expect(links.get(2)).toEqual([]);
+  });
+
+  it("keeps the other links of a case that has several datasets", async () => {
+    links.set(1725, [3, 6]);
+    expect((await unlink({ test_case_id: 1725, test_dataset_id: 6 })).isError).toBeUndefined();
+    expect(links.get(1725)).toEqual([3]);
+  });
+
+  it("lets a case take another dataset after the unlink", async () => {
+    expect(unpack(await link({ test_case_id: 2, test_dataset_id: 3 })).error.message).toContain("unlink that one with unlink_test_dataset first");
+    await unlink({ test_case_id: 2, test_dataset_id: 1 });
+    expect((await link({ test_case_id: 2, test_dataset_id: 3 })).isError).toBeUndefined();
+    expect(links.get(2)).toEqual([3]);
+  });
+
+  it("refuses a dataset that is not linked, a dataset of tc sync, and a case or dataset of another project before any write", async () => {
+    expect(unpack(await unlink({ test_case_id: 1724, test_dataset_id: 3 })).error.message).toBe(
+      "Test dataset 3 is not linked to test case 1724. get_test_dataset with test_case_id gives the dataset of the case.",
+    );
+    datasets.set(7, { id: 7, name: "Outline", project, parameters: [], is_bdd_managed: 1 });
+    links.set(1724, [7]);
+    expect(unpack(await unlink({ test_case_id: 1724, test_dataset_id: 7 })).error.message).toContain("comes from a feature file in Git");
+    expect(unpack(await unlink({ test_case_id: 1800, test_dataset_id: 1 })).error.message).toBe("Test case 1800 was not found in project 8");
+    expect(unpack(await unlink({ test_case_id: 404, test_dataset_id: 1 })).error.message).toBe("Test case 404 was not found in project 8");
+    datasets.set(5, { id: 5, name: "Elsewhere", project: { id: 9 }, parameters: [] });
+    expect(unpack(await unlink({ test_case_id: 2, test_dataset_id: 5 })).error.message).toBe("Test dataset 5 was not found in project 8");
+    expect(writes()).toEqual([]);
+  });
+
+  it("returns no warning for a case without placeholders", async () => {
+    links.set(1726, [3]);
+    expect(unpack(await unlink({ test_case_id: 1726, test_dataset_id: 3 })).warnings).toEqual([]);
+  });
+
+  it("reports an API refusal sent as a failure envelope", async () => {
+    unlinkReply = { status: false, message: "Testcase not found" };
+    const result = await unlink({ test_case_id: 2, test_dataset_id: 1 });
+    expect(result.isError).toBe(true);
+    expect(unpack(result).error.message).toBe("Testcase not found");
+  });
+
+  it.each([
+    [{ test_case_id: 2 }],
+    [{ test_case_id: 2, test_dataset_id: "1" }],
+    [{ test_case_id: 2, test_dataset_id: 1, test_dataset_ids: [1] }],
+  ])("validates the input shape: %j", async (input) => {
+    expect(unlinkTestDatasetSchema.safeParse(input).success).toBe(false);
+    expect(unpack(await unlink(input)).error.code).toBe("VALIDATION_ERROR");
+    expect(calls).toEqual([]);
   });
 });
 

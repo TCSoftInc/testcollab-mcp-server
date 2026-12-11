@@ -3,12 +3,13 @@
 An assistant that builds test cases from a written test plan can now add the test
 data too. `create_test_dataset` creates a test dataset with its columns and rows and
 can link it to a test case in the same call. `link_test_dataset` links an existing
-dataset to another test case. `update_test_dataset` (TCV-7247) renames a dataset,
+dataset to another test case, and `unlink_test_dataset` removes a dataset from a test
+case. `update_test_dataset` (TCV-7247) renames a dataset,
 replaces its columns and rows, or both. `get_test_dataset` (TCV-7248) reads a dataset's
 columns and rows, by its ID or through the test case it is linked to, and
-`list_test_datasets` lists the datasets of a project. The `tc` CLI has the same five
-operations (`tc createTestDataset`, `tc linkTestDataset`, `tc updateTestDataset`,
-`tc getTestDataset`, `tc listTestDatasets`).
+`list_test_datasets` lists the datasets of a project. The `tc` CLI has the same six
+operations (`tc createTestDataset`, `tc linkTestDataset`, `tc unlinkTestDataset`,
+`tc updateTestDataset`, `tc getTestDataset`, `tc listTestDatasets`).
 
 ## API flow
 
@@ -23,6 +24,9 @@ database, permission or UI change was needed.
 | Read the dataset (link) | `GET /testdatasets/:id?project=` | The dataset must be in the project; one of its columns must match a placeholder, and the other placeholders give the warnings |
 | Create | `POST /testdatasets` | `testdatasetAdd` permission, `testDataSets` plan feature, `test_datasets` flag |
 | Link | `POST /testdatasets/link` | `testdatasetEdit` permission, `testDataSets` plan feature |
+| Read the dataset (unlink) | `GET /testdatasets/:id?project=` | The dataset must be in the project and not owned by `tc sync` |
+| Check the link (unlink) | `GET /testdatasets/getLatest?project=&testcase=` | The dataset must be linked to the case; tc-api refuses a case in the Trash |
+| Unlink | `POST /testdatasets/unlink` | `testdatasetEdit` permission, `testDataSets` plan feature |
 | Read the dataset (update) | `GET /testdatasets/:id?project=` | The dataset must be in the project; its stored columns give the column keys |
 | Update | `PUT /testdatasets/:id` | `testdatasetEdit` permission, `testDataSets` plan feature |
 | Get by ID (TCV-7248) | `GET /testdatasets/:id?project=` | The dataset must be in the project |
@@ -68,6 +72,22 @@ A stored column that the new table leaves out stays in `parameters` with
   placeholder as written. The error lists the placeholders and the columns. With
   `test_case_id`, `create_test_dataset` checks its `columns` before the create, so a
   refused call creates no dataset.
+- **Unlink checks the link first.** `POST /testdatasets/unlink` answers
+  `status: true` ("Datasets unlinked") when it removes nothing, and it finds the links
+  with `includes()`, so a dataset ID sent as text removes nothing either. The tool
+  refuses a dataset that `getLatest` does not list for the case, and sends the IDs as
+  numbers. The dataset itself stays, and the links of other cases stay.
+- **Unlink refuses a dataset that `tc sync` owns.** `tc sync` links the dataset of a
+  Scenario Outline again on its next run, and deletes a managed dataset that has no
+  link (`api/bdd/services/Bdd.js`). The tool tells the caller to change the Examples
+  table instead.
+- **Unlink warns about the placeholders that remain.** tc-api does not change the
+  steps. A run of the case without a dataset shows each `{{placeholder}}` as written,
+  so the tool lists them in `warnings`. A run that already exists keeps the rows it
+  copied.
+- **Unlink, then link, replaces a dataset.** The link endpoint cannot replace a link,
+  so the refusal of `link_test_dataset` for a case with another dataset now names
+  `unlink_test_dataset`.
 - **Other placeholders without a column are warnings.** The Run screen matches
   `{{name}}` to a column without regard to case and shows an unmatched placeholder
   as written. When at least one placeholder matches, the tools return the others in
@@ -139,9 +159,10 @@ A stored column that the new table leaves out stays in `parameters` with
 |------|------|
 | `src/tools/test-datasets/create.ts` | `create_test_dataset`: input checks, name check, create, optional link |
 | `src/tools/test-datasets/link.ts` | `link_test_dataset`, the case check, the dataset lookup and the placeholder warnings |
+| `src/tools/test-datasets/unlink.ts` | `unlink_test_dataset`: the link check, the `tc sync` check and the write |
 | `src/tools/test-datasets/update.ts` | `update_test_dataset`: the column keys, the removed columns and the write |
 | `src/tools/test-datasets/get.ts` | `get_test_dataset` and `list_test_datasets` (TCV-7248): the table shape and the case lookup |
-| `src/tools/index.ts` | registers the five tools |
+| `src/tools/index.ts` | registers the six tools |
 | `tests/unit/test-datasets.test.ts` | handler tests against recorded API shapes |
 | `tests/integration/test-plan-transports.test.ts` | discovery and the calls through a real stdio client |
 
@@ -187,3 +208,13 @@ Use a project on a plan with test datasets (Elite or Enterprise).
     unknown case ("Test case not found"), a dataset of another project, and both IDs or
     neither. Nothing is written.
 14. Repeat steps 10 and 11 with the token of a Viewer of the project: both work.
+15. Call `unlink_test_dataset` with a linked case and its dataset. Expect a warning that
+    lists the case's placeholders. The case page shows no dataset; the dataset is still
+    on **Test Datasets**, and other cases keep it. A run that already exists keeps its
+    rows.
+16. Call `link_test_dataset` with another dataset for a case that has one: expect a
+    refusal that names `unlink_test_dataset`. Unlink, then link: the case has the new
+    dataset.
+17. Expect a refusal with no change for: a dataset that is not linked to the case, a
+    dataset that `tc sync` made, a case or dataset of another project, and an unknown
+    ID.

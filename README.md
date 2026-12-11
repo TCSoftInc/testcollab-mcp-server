@@ -142,6 +142,7 @@ You should see the TestCollab tools listed. Try: *"Show me all test cases"*.
 | **update_test_case** | Update any test case field |
 | **create_test_dataset** | Create a test dataset (columns and rows) and optionally link it to a test case |
 | **link_test_dataset** | Link an existing test dataset to a test case |
+| **unlink_test_dataset** | Unlink a test dataset from a test case; the dataset stays in the project |
 | **update_test_dataset** | Rename a test dataset or replace its columns and rows |
 | **get_test_dataset** | Get a test dataset's columns and rows, by ID or through its test case |
 | **list_test_datasets** | List a project's test datasets with their columns and number of rows |
@@ -363,6 +364,12 @@ with `link_test_dataset`:
 ```json
 {"test_case_id":1725,"test_dataset_id":12}
 ```
+
+To remove the dataset from a test case, call `unlink_test_dataset` with the same two IDs.
+The dataset stays in the project, and other test cases keep it. A test case has one
+dataset, so to replace it, unlink the old one first and then link the new one. The
+response warns about the `{{placeholders}}` that the steps still use: without a dataset,
+a run shows them as written.
 
 To read a dataset, call `get_test_dataset` with `test_dataset_id`, or with `test_case_id`
 for the dataset linked to that test case. `columns` and `rows` come back in the shape that
