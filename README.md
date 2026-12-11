@@ -142,6 +142,7 @@ You should see the TestCollab tools listed. Try: *"Show me all test cases"*.
 | **update_test_case** | Update any test case field |
 | **create_test_dataset** | Create a test dataset (columns and rows) and optionally link it to a test case |
 | **link_test_dataset** | Link an existing test dataset to a test case |
+| **update_test_dataset** | Rename a test dataset or replace its columns and rows |
 | **list_test_plans** | List test plans with filtering/sorting (including release ID/title filters) |
 | **get_test_plan** | Fetch one test plan with included test cases count, configurations, runs, current progress status, and release info |
 | **create_test_plan** | Create a test plan with cases selected by IDs, selectors, or tag ID/name; preserve default assignees unless overridden |
@@ -361,6 +362,14 @@ with `link_test_dataset`:
 {"test_case_id":1725,"test_dataset_id":12}
 ```
 
+To change the data later, send the whole new table to `update_test_dataset`. The rows
+replace every stored row, and a column that you leave out is removed. Give only `name`
+to rename the dataset. The linked test cases keep the dataset:
+
+```json
+{"test_dataset_id":12,"columns":["username","password"],"rows":[["alice","secret-1"],["carol","secret-3"]]}
+```
+
 Rules:
 
 - A dataset name is unique in a project. A name that exists is refused, and the error
@@ -370,6 +379,10 @@ Rules:
   dataset from a case whose steps have no placeholder when the case is saved.
 - `warnings` lists placeholders of the case that match no column. Column names match the
   placeholders without regard to case.
+- `update_test_dataset` returns the removed columns in `warnings`. Steps that still use a
+  removed column show its placeholder as written.
+- `tc sync` owns the datasets it makes from the Examples tables of a feature file. Change
+  those in the feature file; `update_test_dataset` is refused for them.
 - Values are stored as text. Test datasets must be included in your TestCollab plan.
 
 See [test dataset design and QA](docs/features/mcp-test-datasets.md).

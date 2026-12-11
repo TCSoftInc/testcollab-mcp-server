@@ -265,6 +265,24 @@ it("stdio discovers the dataset tools, creates a dataset and links a dataset to 
   ]);
 }, 10000);
 
+// TCV-7247: rename a dataset and replace its table through a real stdio client.
+it("stdio discovers update_test_dataset and sends the new table with the stored column key", async () => {
+  client = new Client({ name: "tcv7247-test", version: "1" });
+  await client.connect(new StdioClientTransport({
+    command: process.execPath, args: ["--import", "tsx", "src/index.ts"],
+    env: { ...process.env as Record<string, string>, TC_API_TOKEN: "transport-fixture-token", TC_API_URL: apiUrl, TC_DEFAULT_PROJECT: "8" },
+    stderr: "pipe",
+  }));
+  const tool = (await client.listTools()).tools.find(tool => tool.name === "update_test_dataset")!;
+  expect(Object.keys(tool.inputSchema.properties!)).toEqual(["project_id", "test_dataset_id", "name", "columns", "rows"]);
+  const updated = await client.callTool({ name: "update_test_dataset", arguments: { test_dataset_id: 7, name: "Accounts", columns: ["username", "email"], rows: [["carol", "carol@example.com"]] } });
+  expect(updated.isError).not.toBe(true);
+  expect(JSON.parse((updated.content as any)[0].text)).toEqual({ testDataset: { id: 7, name: "Accounts", columns: ["username", "email"], rowCount: 1 }, warnings: [] });
+  expect(writes.map(write => [write.path, JSON.parse(write.body)])).toEqual([
+    ["/testdatasets/7", { project: 8, name: "Accounts", parameters: [{ key: "user", field: "username", deleted: false }, { key: 1, field: "email", deleted: false }], datarows: [{ user: "carol", 1: "carol@example.com" }] }],
+  ]);
+}, 10000);
+
 // TCV-7109: the HTTP transport is disabled; its server is archived in archive/http-server.ts.
 it.skip("HTTP requires token headers, retains resources, refuses file_path, and accepts base64", async () => {
   const probe = createServer();

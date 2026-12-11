@@ -27,7 +27,7 @@ warnings lists placeholders that match no column.`,
 const key = (name: string) => name.trim().toLowerCase();
 
 // Steps and dataset columns are stored as JSON, sometimes as JSON text.
-function jsonList(raw: unknown): ApiRecord[] {
+export function jsonList(raw: unknown): ApiRecord[] {
   let value = raw;
   for (let i = 0; i < 2 && typeof value === "string"; i++) {
     try { value = JSON.parse(value); } catch { return []; }
@@ -62,6 +62,14 @@ async function getRecord(client: TestCollabApiClient, path: string, notFound: st
   }
 }
 
+// TCV-7247: a dataset of another project counts as missing.
+export async function getDataset(client: TestCollabApiClient, projectId: number, datasetId: number): Promise<ApiRecord> {
+  const notFound = `Test dataset ${datasetId} was not found in project ${projectId}`;
+  const dataset = await getRecord(client, `/testdatasets/${datasetId}?project=${projectId}`, notFound);
+  if (Number(dataset?.id) !== datasetId || relationId(dataset.project) !== projectId) throw new Error(notFound);
+  return dataset;
+}
+
 export function unmatchedWarnings(parameters: string[], columns: string[]): string[] {
   const known = new Set(columns.map(key));
   return parameters.filter(name => !known.has(key(name)))
@@ -94,9 +102,7 @@ export async function linkDataset(client: TestCollabApiClient, projectId: number
 
 export async function handleLinkTestDataset(args: unknown) {
   return handleTool(linkTestDatasetSchema, args, async (input, client, projectId) => {
-    const notFound = `Test dataset ${input.test_dataset_id} was not found in project ${projectId}`;
-    const dataset = await getRecord(client, `/testdatasets/${input.test_dataset_id}?project=${projectId}`, notFound);
-    if (Number(dataset?.id) !== input.test_dataset_id || relationId(dataset.project) !== projectId) throw new Error(notFound);
+    const dataset = await getDataset(client, projectId, input.test_dataset_id);
     const parameters = await checkTestCase(client, projectId, input.test_case_id, input.test_dataset_id);
     await linkDataset(client, projectId, input.test_case_id, input.test_dataset_id);
     const columns = jsonList(dataset.parameters).filter(column => !column.deleted).map(column => String(column.field));

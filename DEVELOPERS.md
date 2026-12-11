@@ -126,7 +126,7 @@ src/
     test-cases/         # create, get, list, update, reviews
     test-plans/         # create, list, update
     suites/             # create, delete, get, list, move, reorder, update
-    test-datasets/      # create, link (TCV-7234)
+    test-datasets/      # create, link, update (TCV-7234, TCV-7247)
   resources/
     index.ts            # MCP resource registry
     project-context.ts  # Project context (suites, tags, custom fields, users)

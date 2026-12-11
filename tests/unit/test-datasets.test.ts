@@ -1,9 +1,10 @@
 // TCV-7234: create a test dataset with rows and link datasets to test cases, against
-// API shapes recorded from a local tc-api.
+// API shapes recorded from a local tc-api. TCV-7247: rename a dataset and replace its table.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runWithContext } from "../../src/context.js";
 import { handleCreateTestDataset, createTestDatasetSchema } from "../../src/tools/test-datasets/create.js";
 import { handleLinkTestDataset, stepParameters } from "../../src/tools/test-datasets/link.js";
+import { handleUpdateTestDataset, updateTestDatasetSchema } from "../../src/tools/test-datasets/update.js";
 import type { ApiRecord, ToolResult } from "../../src/tools/test-plans/shared.js";
 
 const context = { apiToken: "dataset-tool-token", apiUrl: "http://localhost:1337", defaultProjectId: 8 };
@@ -25,6 +26,12 @@ const reset = {
 const plain = { id: 1726, project, steps: [{ step: "Open the home page", expected_result: "It loads" }], steps_parsed: [{ step: "Open the home page", expected_result: "It loads" }] };
 const otherProjectCase = { id: 1800, project: { id: 9 }, steps_parsed: [{ step: "{{username}}" }] };
 const users = { id: 3, name: "Users", project, parameters: [{ key: 1, field: "username", deleted: false }, { key: 2, field: "old", deleted: true }], datarows: [{ 1: "alice" }] };
+// TCV-7247: a dataset the web app's dataset page edited; it keeps a removed column as deleted.
+const logins = () => ({
+  id: 6, name: "Logins", project, is_bdd_managed: false,
+  parameters: [{ key: 1, field: "username", deleted: false }, { key: 2, field: "password", deleted: false }, { key: 3, field: "pin", deleted: true }],
+  datarows: [{ 1: "alice", 2: "secret-1", 3: "" }],
+});
 
 let datasets: Map<number, ApiRecord>;
 let links: Map<number, number[]>;
@@ -35,10 +42,11 @@ let linkReply: unknown;
 const unpack = (result: ToolResult) => JSON.parse(result.content[0]!.text);
 const create = (args: unknown) => runWithContext(context, () => handleCreateTestDataset(args));
 const link = (args: unknown) => runWithContext(context, () => handleLinkTestDataset(args));
+const update = (args: unknown) => runWithContext(context, () => handleUpdateTestDataset(args));
 const writes = () => calls.filter(call => call.method !== "GET").map(call => `${call.method} ${call.url.pathname}`);
 
 beforeEach(() => {
-  datasets = new Map([[1, { id: 1, name: "fff", project, parameters: [{ key: 1, field: "user", deleted: false }], datarows: [{ 1: "aaas" }] }], [3, users]]);
+  datasets = new Map([[1, { id: 1, name: "fff", project, parameters: [{ key: 1, field: "user", deleted: false }], datarows: [{ 1: "aaas" }] }], [3, users], [6, logins()]]);
   links = new Map([[2, [1]]]);
   calls = [];
   createReply = undefined;
@@ -75,6 +83,15 @@ beforeEach(() => {
       if (linkReply !== undefined) return reply(linkReply);
       links.set(body.testcase, body.testdataset);
       return reply({ status: true, message: "Datasets linked" });
+    }
+    // TCV-7247: tc-api's two refusals of an update (api/testdataset/services/Testdataset.js).
+    if (method === "PUT" && url.pathname.startsWith("/testdatasets/")) {
+      const refuse = (message: string) => reply({ statusCode: 422, error: "Unprocessable Entity", message }, 422);
+      if (datasets.get(id)!.is_bdd_managed) return refuse("This test dataset comes from a feature file in Git. Only tc sync can change or delete it.");
+      if ([...datasets.values()].some(row => row.id !== id && row.name.toLowerCase() === body.name.toLowerCase())) return refuse("Dataset with same name already exists");
+      const updated = { ...datasets.get(id), ...body, project };
+      datasets.set(id, updated);
+      return reply(updated);
     }
     throw new Error(`Unexpected request ${method} ${url.pathname}`);
   }));
@@ -198,6 +215,83 @@ describe("link_test_dataset", () => {
     const result = await link({ test_case_id: 1725, test_dataset_id: 3 });
     expect(result.isError).toBe(true);
     expect(unpack(result).error.message).toBe("Your company plan does not have this feature");
+  });
+});
+
+describe("update_test_dataset", () => {
+  it("replaces the table in the web app's format: a column keeps its key, a new one takes the next key, a removed one stays deleted", async () => {
+    const result = await update({ test_dataset_id: 6, columns: ["Email", "USERNAME", "pin"], rows: [["a@example.com", "alice", 1234], ["b@example.com", "bob", null]] });
+    expect(result.isError).toBeUndefined();
+    expect(unpack(result)).toEqual({
+      testDataset: { id: 6, name: "Logins", columns: ["Email", "USERNAME", "pin"], rowCount: 2 },
+      warnings: ['Column "password" was removed. Steps that still use {{password}} show it as written in a run.'],
+    });
+    expect(calls.map(call => `${call.method} ${call.url.pathname}?${call.url.searchParams.get("project")}`)).toEqual(["GET /testdatasets/6?8", "PUT /testdatasets/6?null"]);
+    expect(calls[1]!.body).toEqual({
+      project: 8, name: "Logins",
+      parameters: [
+        { key: 4, field: "Email", deleted: false }, { key: 1, field: "USERNAME", deleted: false },
+        { key: 3, field: "pin", deleted: false }, { key: 2, field: "password", deleted: true },
+      ],
+      datarows: [{ 4: "a@example.com", 1: "alice", 3: "1234" }, { 4: "b@example.com", 1: "bob", 3: "" }],
+    });
+  });
+
+  it("renames a dataset and sends its stored columns and rows back unchanged", async () => {
+    const result = await update({ project_id: 8, test_dataset_id: 6, name: " Sign-in logins " });
+    expect(unpack(result)).toEqual({
+      testDataset: { id: 6, name: "Sign-in logins", columns: ["username", "password"], rowCount: 1 },
+      warnings: [],
+    });
+    const { parameters, datarows } = logins();
+    expect(calls[1]!.body).toEqual({ project: 8, name: "Sign-in logins", parameters, datarows });
+  });
+
+  it("renames and replaces the table in one call", async () => {
+    const result = await update({ test_dataset_id: 6, name: "Logins 2", columns: ["username", "password"], rows: [["carol", "secret-3"]] });
+    expect(unpack(result).testDataset).toEqual({ id: 6, name: "Logins 2", columns: ["username", "password"], rowCount: 1 });
+    expect(calls[1]!.body.datarows).toEqual([{ 1: "carol", 2: "secret-3" }]);
+  });
+
+  it("refuses a dataset of another project and an unknown ID before any write", async () => {
+    datasets.set(5, { id: 5, name: "Elsewhere", project: { id: 9 }, parameters: [], datarows: [] });
+    expect(unpack(await update({ test_dataset_id: 5, name: "Mine now" })).error.message).toBe("Test dataset 5 was not found in project 8");
+    expect(unpack(await update({ test_dataset_id: 404, name: "Missing" })).error.message).toBe("Test dataset 404 was not found in project 8");
+    expect(writes()).toEqual([]);
+  });
+
+  it.each([
+    [{ columns: ["username"] }, "Give columns and rows together: they replace the whole table"],
+    [{ name: "Logins", rows: [["alice"]] }, "Give columns and rows together: they replace the whole table"],
+    [{}, "Give a new name, new columns and rows, or both"],
+    [{ columns: ["user", "User"], rows: [["a", "b"]] }, 'Column "User" appears more than once; column names ignore case'],
+    [{ columns: ["user", "password"], rows: [["a"]] }, "Each row needs one value per column (2); row 1 has 1"],
+  ])("refuses an incomplete or inconsistent update before any request: %j", async (input, message) => {
+    expect(unpack(await update({ test_dataset_id: 6, ...input })).error.message).toBe(message);
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    [{ name: "x" }],
+    [{ test_dataset_id: 0, name: "x" }],
+    [{ test_dataset_id: 6, name: " " }],
+    [{ test_dataset_id: 6, name: "x".repeat(251) }],
+    [{ test_dataset_id: 6, columns: ["{{username}}"], rows: [["a"]] }],
+    [{ test_dataset_id: 6, columns: [], rows: [] }],
+    [{ test_dataset_id: 6, name: "x", parameters: [] }],
+  ])("validates the input shape: %j", async (input) => {
+    expect(updateTestDatasetSchema.safeParse(input).success).toBe(false);
+    expect(unpack(await update(input)).error.code).toBe("VALIDATION_ERROR");
+    expect(calls).toEqual([]);
+  });
+
+  it("passes on tc-api's refusal of a dataset synced from a feature file and of a taken name", async () => {
+    datasets.set(7, { ...logins(), id: 7, name: "Checkout outline", is_bdd_managed: true });
+    const synced = await update({ test_dataset_id: 7, columns: ["card"], rows: [["4111"]] });
+    expect(synced.isError).toBe(true);
+    expect(unpack(synced).error.message).toContain("This test dataset comes from a feature file in Git. Only tc sync can change or delete it.");
+    expect(unpack(await update({ test_dataset_id: 6, name: "users" })).error.message).toContain("Dataset with same name already exists");
+    expect(datasets.get(6)).toEqual(logins());
   });
 });
 

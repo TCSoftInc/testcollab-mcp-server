@@ -7,19 +7,36 @@ import { checkTestCase, linkDataset, unmatchedWarnings } from "./link.js";
 
 // tc-api shortens a longer name (api/testdataset/services/Testdataset.js), so a later
 // lookup by the name the caller gave would miss the dataset.
-const MAX_NAME_LENGTH = 250;
+export const MAX_NAME_LENGTH = 250;
 
-const columnSchema = z.string().trim().min(1)
+export const columnSchema = z.string().trim().min(1)
   .refine(name => !/[{}]/.test(name), "Write a column name without braces: username, not {{username}}");
+
+// TCV-7247: update_test_dataset takes the same table.
+export const rowsSchema = z.array(z.array(z.union([z.string(), z.number(), z.boolean(), z.null()]))).min(1);
+export type Row = z.infer<typeof rowsSchema>[number];
 
 export const createTestDatasetSchema = z.object({
   project_id: idSchema.optional().describe("Project ID; falls back to the default project"),
   name: z.string().trim().min(1).max(MAX_NAME_LENGTH).describe("Dataset name, unique in the project"),
   columns: z.array(columnSchema).min(1).describe("Column names. A step uses a column as {{name}}; case is ignored"),
-  rows: z.array(z.array(z.union([z.string(), z.number(), z.boolean(), z.null()]))).min(1)
-    .describe("One array per row, with one value per column in column order"),
+  rows: rowsSchema.describe("One array per row, with one value per column in column order"),
   test_case_id: idSchema.optional().describe("Internal test case ID to link the new dataset to; its steps must use the columns as {{column}} placeholders"),
 }).strict();
+
+// Refuses a repeated column name (case is ignored) and a row with the wrong number of values.
+export function checkTable(columns: string[], rows: Row[]): void {
+  const keys = columns.map(column => column.toLowerCase());
+  const repeated = columns.find((_column, index) => keys.indexOf(keys[index]!) !== index);
+  if (repeated) throw new Error(`Column "${repeated}" appears more than once; column names ignore case`);
+  const short = rows.findIndex(row => row.length !== columns.length);
+  if (short >= 0) throw new Error(`Each row needs one value per column (${columns.length}); row ${short + 1} has ${rows[short]!.length}`);
+}
+
+// The web app's format: a row maps the column keys to its values as text.
+export function datarow(row: Row, keys: Array<string | number>): Record<string, string> {
+  return Object.fromEntries(row.map((value, index) => [keys[index]!, value === null ? "" : String(value)]));
+}
 
 export const createTestDatasetTool = {
   name: "create_test_dataset",
@@ -31,11 +48,7 @@ warnings lists placeholders of the linked case that match no column.`,
 
 export async function handleCreateTestDataset(args: unknown) {
   return handleTool(createTestDatasetSchema, args, async (input, client, projectId) => {
-    const keys = input.columns.map(column => column.toLowerCase());
-    const repeated = input.columns.find((_column, index) => keys.indexOf(keys[index]!) !== index);
-    if (repeated) throw new Error(`Column "${repeated}" appears more than once; column names ignore case`);
-    const short = input.rows.findIndex(row => row.length !== input.columns.length);
-    if (short >= 0) throw new Error(`Each row needs one value per column (${input.columns.length}); row ${short + 1} has ${input.rows[short]!.length}`);
+    checkTable(input.columns, input.rows);
     // Check the case before the dataset exists, so a refused link leaves nothing behind.
     const parameters = input.test_case_id ? await checkTestCase(client, projectId, input.test_case_id) : [];
     const query = new URLSearchParams({ project: String(projectId), name: input.name, _limit: "1" });
@@ -45,11 +58,12 @@ export async function handleCreateTestDataset(args: unknown) {
       throw new Error(`Project ${projectId} already has a test dataset named "${existing.name}" (ID ${existing.id}). Link it with link_test_dataset, or use another name.`);
     }
     // The web app's format: each column has a numeric key, and a row maps the keys to text.
+    const keys = input.columns.map((_field, index) => index + 1);
     const dataset = await client.request<ApiRecord>("POST", "/testdatasets", {
       project: projectId,
       name: input.name,
       parameters: input.columns.map((field, index) => ({ key: index + 1, field, deleted: false })),
-      datarows: input.rows.map(row => Object.fromEntries(row.map((value, index) => [index + 1, value === null ? "" : String(value)]))),
+      datarows: input.rows.map(row => datarow(row, keys)),
     });
     // tc-api answers `false` when test datasets are turned off on the server.
     if (!Number(dataset?.id)) throw new Error("TestCollab did not create the test dataset; test datasets may be turned off on this server");
