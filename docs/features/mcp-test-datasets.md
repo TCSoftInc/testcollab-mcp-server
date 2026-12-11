@@ -1,11 +1,14 @@
-# MCP test datasets (TCV-7234, TCV-7247)
+# MCP test datasets (TCV-7234, TCV-7247, TCV-7248)
 
 An assistant that builds test cases from a written test plan can now add the test
 data too. `create_test_dataset` creates a test dataset with its columns and rows and
 can link it to a test case in the same call. `link_test_dataset` links an existing
 dataset to another test case. `update_test_dataset` (TCV-7247) renames a dataset,
-replaces its columns and rows, or both. The `tc` CLI has the same three operations
-(`tc createTestDataset`, `tc linkTestDataset`, `tc updateTestDataset`).
+replaces its columns and rows, or both. `get_test_dataset` (TCV-7248) reads a dataset's
+columns and rows, by its ID or through the test case it is linked to, and
+`list_test_datasets` lists the datasets of a project. The `tc` CLI has the same five
+operations (`tc createTestDataset`, `tc linkTestDataset`, `tc updateTestDataset`,
+`tc getTestDataset`, `tc listTestDatasets`).
 
 ## API flow
 
@@ -22,6 +25,9 @@ database, permission or UI change was needed.
 | Link | `POST /testdatasets/link` | `testdatasetEdit` permission, `testDataSets` plan feature |
 | Read the dataset (update) | `GET /testdatasets/:id?project=` | The dataset must be in the project; its stored columns give the column keys |
 | Update | `PUT /testdatasets/:id` | `testdatasetEdit` permission, `testDataSets` plan feature |
+| Get by ID (TCV-7248) | `GET /testdatasets/:id?project=` | The dataset must be in the project |
+| Get through a case (TCV-7248) | `GET /testdatasets/getLatest?project=&testcase=` | tc-api checks that the case is in the project and not in the Trash |
+| List (TCV-7248) | `GET /testdatasets?project=&name_contains=&_limit=100&_start=&_sort=id:ASC` | Read page by page until a page has fewer than 100 rows |
 
 The create body uses the web app's format: `parameters` is
 `[{key: 1..n, field, deleted: false}]` and each row of `datarows` maps the column
@@ -99,6 +105,33 @@ A stored column that the new table leaves out stays in `parameters` with
   `report_test_case_result`), or when the execution moves to a newer case revision
   (`api/executedtestcase/services/Executedtestcase.js`). An edit in the web app has
   the same effect.
+- **Reads return the table in the shape the tools take (TCV-7248).** `get_test_dataset`
+  returns `columns` and `rows` as `create_test_dataset` and `update_test_dataset` take
+  them, so an assistant can read a table, change it and send the whole table back. As
+  on the web app's dataset page, a removed column (`deleted: true`) is left out, and a
+  row gives the value of each column key. Other keys of a row are not columns: `tc sync`
+  keeps the Examples index there (`bdd_example_index`, `bdd_example_name`). Every value
+  is text, and an empty cell is an empty string. `isBddManaged` is true for a dataset
+  that `tc sync` owns, which `update_test_dataset` cannot change.
+- **A dataset of another project counts as not found.** `GET /testdatasets/:id` ignores
+  the `project` of the query: it returns a dataset of any project the caller is a
+  member of (checked locally). The tool compares the dataset's project, as the update
+  does.
+- **A test case gives its one dataset.** With `test_case_id`, the tool reads the case's
+  links through `getLatest`, as the web app's case page does. A case with no dataset is
+  refused with how to add one. The link endpoint keeps one dataset per case, but an
+  older link can hold more: such a case is refused with the IDs of its datasets, so the
+  caller can get one by ID. tc-api's own refusals are passed on: "Test case not found"
+  for a case that is missing, in the Trash or in another project. `getLatest` answers
+  no dataset when the company plan has no test datasets.
+- **The list has no rows.** `list_test_datasets` returns the ID, name, `isBddManaged`,
+  columns and number of rows of each dataset, in ID order; `get_test_dataset` gives the
+  rows. It reads every page: the `testdatasets` table is under 2 MB in US production
+  (`tc-api/docs/prod-table-sizes.md`). `name_contains` is tc-api's filter, which ignores
+  case.
+- **Every project member can read.** The read routes have no permission entry, so a
+  Viewer can list and get (checked locally). A caller who is not a member of the
+  project gets tc-api's 401.
 
 ## Files
 
@@ -107,7 +140,8 @@ A stored column that the new table leaves out stays in `parameters` with
 | `src/tools/test-datasets/create.ts` | `create_test_dataset`: input checks, name check, create, optional link |
 | `src/tools/test-datasets/link.ts` | `link_test_dataset`, the case check, the dataset lookup and the placeholder warnings |
 | `src/tools/test-datasets/update.ts` | `update_test_dataset`: the column keys, the removed columns and the write |
-| `src/tools/index.ts` | registers the three tools |
+| `src/tools/test-datasets/get.ts` | `get_test_dataset` and `list_test_datasets` (TCV-7248): the table shape and the case lookup |
+| `src/tools/index.ts` | registers the five tools |
 | `tests/unit/test-datasets.test.ts` | handler tests against recorded API shapes |
 | `tests/integration/test-plan-transports.test.ts` | discovery and the calls through a real stdio client |
 
@@ -141,3 +175,15 @@ Use a project on a plan with test datasets (Elite or Enterprise).
 9. Expect a refusal with no change for: a name that another dataset of the project
    has, a dataset of another project, `columns` without `rows`, and a dataset that
    `tc sync` made from a feature file.
+10. Call `list_test_datasets` (TCV-7248). Expect the datasets of the project with their
+    columns and number of rows, and no dataset of another project. `name_contains`
+    with part of a name in other letter case keeps that dataset.
+11. Call `get_test_dataset` with the dataset ID, then with the ID of a linked case.
+    Both give the columns and rows that the dataset page shows; a removed column is not
+    there.
+12. Change one row of the result and send `columns` and `rows` to `update_test_dataset`.
+    The dataset page shows the change.
+13. Expect a refusal for: a case with no dataset (the error says how to add one), an
+    unknown case ("Test case not found"), a dataset of another project, and both IDs or
+    neither. Nothing is written.
+14. Repeat steps 10 and 11 with the token of a Viewer of the project: both work.

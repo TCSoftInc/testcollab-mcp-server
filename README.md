@@ -143,6 +143,8 @@ You should see the TestCollab tools listed. Try: *"Show me all test cases"*.
 | **create_test_dataset** | Create a test dataset (columns and rows) and optionally link it to a test case |
 | **link_test_dataset** | Link an existing test dataset to a test case |
 | **update_test_dataset** | Rename a test dataset or replace its columns and rows |
+| **get_test_dataset** | Get a test dataset's columns and rows, by ID or through its test case |
+| **list_test_datasets** | List a project's test datasets with their columns and number of rows |
 | **list_test_plans** | List test plans with filtering/sorting (including release ID/title filters) |
 | **get_test_plan** | Fetch one test plan with included test cases count, configurations, runs, current progress status, and release info |
 | **create_test_plan** | Create a test plan with cases selected by IDs, selectors, or tag ID/name; preserve default assignees unless overridden |
@@ -362,6 +364,18 @@ with `link_test_dataset`:
 {"test_case_id":1725,"test_dataset_id":12}
 ```
 
+To read a dataset, call `get_test_dataset` with `test_dataset_id`, or with `test_case_id`
+for the dataset linked to that test case. `columns` and `rows` come back in the shape that
+`create_test_dataset` and `update_test_dataset` take:
+
+```json
+{"testDataset":{"id":12,"name":"Sign-in users","isBddManaged":false,"columns":["username","password"],"rowCount":2,"rows":[["alice","secret-1"],["bob","secret-2"]]}}
+```
+
+`list_test_datasets` lists the datasets of the project with their columns and number of
+rows, without the rows. `name_contains` keeps the names that contain a text, without
+regard to case.
+
 To change the data later, send the whole new table to `update_test_dataset`. The rows
 replace every stored row, and a column that you leave out is removed. Give only `name`
 to rename the dataset. The linked test cases keep the dataset:
@@ -383,8 +397,9 @@ Rules:
   placeholders without regard to case.
 - `update_test_dataset` returns the removed columns in `warnings`. Steps that still use a
   removed column show its placeholder as written.
-- `tc sync` owns the datasets it makes from the Examples tables of a feature file. Change
-  those in the feature file; `update_test_dataset` is refused for them.
+- `tc sync` owns the datasets it makes from the Examples tables of a feature file
+  (`isBddManaged` is true). Change those in the feature file; `update_test_dataset` is
+  refused for them.
 - Values are stored as text. Test datasets must be included in your TestCollab plan.
 
 See [test dataset design and QA](docs/features/mcp-test-datasets.md).
