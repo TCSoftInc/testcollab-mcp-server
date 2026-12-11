@@ -73,6 +73,12 @@ import {
   updateTestDatasetTool,
   updateTestDatasetSchema,
   handleUpdateTestDataset,
+  getTestDatasetTool,
+  getTestDatasetSchema,
+  handleGetTestDataset,
+  listTestDatasetsTool,
+  listTestDatasetsSchema,
+  handleListTestDatasets,
 } from "./test-datasets/index.js";
 import { handleProjectContext, resolveProjectId } from "../resources/project-context.js";
 
@@ -510,6 +516,25 @@ Example - patch a single step:
     updateTestDatasetSchema.shape,
     async (args) => {
       return handleUpdateTestDataset(args);
+    }
+  );
+
+  // TCV-7248
+  server.tool(
+    getTestDatasetTool.name,
+    getTestDatasetTool.description,
+    getTestDatasetSchema.shape,
+    async (args) => {
+      return handleGetTestDataset(args);
+    }
+  );
+
+  server.tool(
+    listTestDatasetsTool.name,
+    listTestDatasetsTool.description,
+    listTestDatasetsSchema.shape,
+    async (args) => {
+      return handleListTestDatasets(args);
     }
   );
 

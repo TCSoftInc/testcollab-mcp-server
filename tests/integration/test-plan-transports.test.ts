@@ -82,6 +82,8 @@ beforeEach(async () => {
         // TCV-7246: no column of dataset 7 matches this placeholder.
         "/testcases/11": { id: 11, project: { id: 8 }, steps_parsed: [{ step: "Type {{email}}", expected_result: "Sent" }] },
       };
+      // TCV-7248: list_test_datasets reads the project's datasets; the name check of create finds none.
+      if (url.pathname === "/testdatasets" && !url.searchParams.has("name")) { res.end(JSON.stringify([data["/testdatasets/7"]])); return; }
       if (!(url.pathname in data)) { res.statusCode = 404; res.end("{}"); return; }
       res.end(JSON.stringify(data[url.pathname]));
     } else {
@@ -286,6 +288,28 @@ it("stdio discovers update_test_dataset and sends the new table with the stored 
   expect(writes.map(write => [write.path, JSON.parse(write.body)])).toEqual([
     ["/testdatasets/7", { project: 8, name: "Accounts", parameters: [{ key: "user", field: "username", deleted: false }, { key: 1, field: "email", deleted: false }], datarows: [{ user: "carol", 1: "carol@example.com" }] }],
   ]);
+}, 10000);
+
+// TCV-7248: read a dataset by ID and through its test case, and list datasets, through a real stdio client.
+it("stdio discovers get_test_dataset and list_test_datasets and reads datasets without a write", async () => {
+  client = new Client({ name: "tcv7248-test", version: "1" });
+  await client.connect(new StdioClientTransport({
+    command: process.execPath, args: ["--import", "tsx", "src/index.ts"],
+    env: { ...process.env as Record<string, string>, TC_API_TOKEN: "transport-fixture-token", TC_API_URL: apiUrl, TC_DEFAULT_PROJECT: "8" },
+    stderr: "pipe",
+  }));
+  const discovered = (await client.listTools()).tools;
+  expect(Object.keys(discovered.find(tool => tool.name === "get_test_dataset")!.inputSchema.properties!)).toEqual(["project_id", "test_dataset_id", "test_case_id"]);
+  expect(Object.keys(discovered.find(tool => tool.name === "list_test_datasets")!.inputSchema.properties!)).toEqual(["project_id", "name_contains"]);
+  const table = { id: 7, name: "Users", isBddManaged: false, columns: ["Username"], rowCount: 2, rows: [["alice"], ["bob"]] };
+  const byId = await client.callTool({ name: "get_test_dataset", arguments: { test_dataset_id: 7 } });
+  expect(byId.isError).not.toBe(true);
+  expect(JSON.parse((byId.content as any)[0].text)).toEqual({ testDataset: table });
+  const byCase = await client.callTool({ name: "get_test_dataset", arguments: { test_case_id: 10 } });
+  expect(JSON.parse((byCase.content as any)[0].text)).toEqual({ testDataset: table });
+  const listed = await client.callTool({ name: "list_test_datasets", arguments: { name_contains: "use" } });
+  expect(JSON.parse((listed.content as any)[0].text)).toEqual({ testDatasets: [{ id: 7, name: "Users", isBddManaged: false, columns: ["Username"], rowCount: 2 }] });
+  expect(writes).toHaveLength(0);
 }, 10000);
 
 // TCV-7109: the HTTP transport is disabled; its server is archived in archive/http-server.ts.

@@ -16,8 +16,9 @@ export const updateTestDatasetSchema = z.object({
 
 export const updateTestDatasetTool = {
   name: "update_test_dataset",
+  // TCV-7248: get_test_dataset returns the table in the shape this tool takes.
   description: `Rename a test dataset, replace its columns and rows, or both.
-columns and rows go together and give the whole new table: the rows replace every stored row, and a column that is left out is removed. Give only name to rename the dataset.
+columns and rows go together and give the whole new table: the rows replace every stored row, and a column that is left out is removed. Give only name to rename the dataset. To change part of the table, read it with get_test_dataset first.
 Linked test cases keep the dataset. warnings lists the removed columns: steps that still use one show its {{column}} placeholder as written in a run.`,
 };
 

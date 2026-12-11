@@ -1,11 +1,13 @@
 // TCV-7234: create a test dataset with rows and link datasets to test cases, against
 // API shapes recorded from a local tc-api. TCV-7247: rename a dataset and replace its table.
+// TCV-7248: get a dataset by ID or through its test case, and list a project's datasets.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runWithContext } from "../../src/context.js";
 import { handleCreateTestDataset, createTestDatasetSchema } from "../../src/tools/test-datasets/create.js";
 import { handleLinkTestDataset, stepParameters } from "../../src/tools/test-datasets/link.js";
 import { handleUpdateTestDataset, updateTestDatasetSchema } from "../../src/tools/test-datasets/update.js";
-import type { ApiRecord, ToolResult } from "../../src/tools/test-plans/shared.js";
+import { getTestDatasetSchema, handleGetTestDataset, handleListTestDatasets, listTestDatasetsSchema } from "../../src/tools/test-datasets/get.js";
+import { relationId, type ApiRecord, type ToolResult } from "../../src/tools/test-plans/shared.js";
 
 const context = { apiToken: "dataset-tool-token", apiUrl: "http://localhost:1337", defaultProjectId: 8 };
 const project = { id: 8, name: "Ent St P2", company: 5004 };
@@ -45,6 +47,8 @@ const unpack = (result: ToolResult) => JSON.parse(result.content[0]!.text);
 const create = (args: unknown) => runWithContext(context, () => handleCreateTestDataset(args));
 const link = (args: unknown) => runWithContext(context, () => handleLinkTestDataset(args));
 const update = (args: unknown) => runWithContext(context, () => handleUpdateTestDataset(args));
+const get = (args: unknown) => runWithContext(context, () => handleGetTestDataset(args));
+const list = (args: unknown) => runWithContext(context, () => handleListTestDatasets(args));
 const writes = () => calls.filter(call => call.method !== "GET").map(call => `${call.method} ${call.url.pathname}`);
 
 beforeEach(() => {
@@ -62,12 +66,19 @@ beforeEach(() => {
     expect(url.searchParams.get("token")).toBe(context.apiToken);
     const reply = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
     const id = Number(url.pathname.split("/")[2]);
+    // The name lookup of create sends name; list_test_datasets (TCV-7248) pages with _start.
     if (method === "GET" && url.pathname === "/testdatasets") {
       expect(url.searchParams.get("project")).toBe("8");
-      const name = url.searchParams.get("name")!.toLowerCase();
-      return reply([...datasets.values()].filter(row => row.name.toLowerCase() === name).slice(0, Number(url.searchParams.get("_limit"))));
+      const name = url.searchParams.get("name")?.toLowerCase();
+      const part = url.searchParams.get("name_contains")?.toLowerCase();
+      const start = Number(url.searchParams.get("_start") || 0);
+      const rows = [...datasets.values()].filter(row => relationId(row.project) === 8
+        && (name === undefined || row.name.toLowerCase() === name) && (part === undefined || row.name.toLowerCase().includes(part)));
+      return reply(rows.slice(start, start + Number(url.searchParams.get("_limit"))));
     }
     if (method === "GET" && url.pathname === "/testdatasets/getLatest") {
+      // tc-api's own reply for an unknown case (api/testdataset/services/Testdataset.js getLatest).
+      if (!cases.has(Number(url.searchParams.get("testcase")))) return reply({ status: false, message: "Test case not found" });
       return reply((links.get(Number(url.searchParams.get("testcase"))) || []).map(datasetId => ({ ...datasets.get(datasetId), project: 8 })));
     }
     if (method === "GET" && url.pathname.startsWith("/testdatasets/")) return datasets.has(id) ? reply(datasets.get(id)) : reply({ statusCode: 404, message: "Not Found" }, 404);
@@ -305,6 +316,109 @@ describe("update_test_dataset", () => {
     expect(unpack(synced).error.message).toContain("This test dataset comes from a feature file in Git. Only tc sync can change or delete it.");
     expect(unpack(await update({ test_dataset_id: 6, name: "users" })).error.message).toContain("Dataset with same name already exists");
     expect(datasets.get(6)).toEqual(logins());
+  });
+});
+
+// TCV-7248: reads only; the table comes back in the shape create and update take.
+describe("get_test_dataset", () => {
+  it("returns a dataset's columns and rows by ID, without its removed column", async () => {
+    const result = await get({ test_dataset_id: 6 });
+    expect(result.isError).toBeUndefined();
+    expect(unpack(result)).toEqual({
+      testDataset: { id: 6, name: "Logins", isBddManaged: false, columns: ["username", "password"], rowCount: 1, rows: [["alice", "secret-1"]] },
+    });
+    expect(calls.map(call => `${call.method} ${call.url.pathname}?${call.url.searchParams.get("project")}`)).toEqual(["GET /testdatasets/6?8"]);
+  });
+
+  it("gives every value as text, an empty cell as an empty string, and leaves out row keys that are not columns", async () => {
+    // A dataset tc sync made: JSON text, the Examples index under its own keys, a number from the API.
+    datasets.set(8, {
+      id: 8, name: "Checkout outline", project, is_bdd_managed: 1,
+      parameters: JSON.stringify([{ key: 1, field: "card" }, { key: 2, field: "cvv", deleted: true }, { key: 3, field: "amount" }]),
+      datarows: JSON.stringify([{ 1: "4111", 2: "123", 3: 25, bdd_example_index: "1.1", bdd_example_name: "Cards" }, { 1: null }]),
+    });
+    expect(unpack(await get({ project_id: 8, test_dataset_id: 8 })).testDataset).toEqual({
+      id: 8, name: "Checkout outline", isBddManaged: true, columns: ["card", "amount"], rowCount: 2, rows: [["4111", "25"], ["", ""]],
+    });
+  });
+
+  it("returns the dataset linked to a test case", async () => {
+    const result = await get({ test_case_id: 2 });
+    expect(unpack(result)).toEqual({ testDataset: { id: 1, name: "fff", isBddManaged: false, columns: ["user"], rowCount: 1, rows: [["aaas"]] } });
+    expect(calls.map(call => `${call.method} ${call.url.pathname}?${call.url.searchParams}`)).toEqual([
+      `GET /testdatasets/getLatest?project=8&testcase=2&token=${context.apiToken}`,
+    ]);
+  });
+
+  it("refuses a dataset of another project, an unknown dataset or case, and a case with no dataset or several", async () => {
+    datasets.set(5, { id: 5, name: "Elsewhere", project: { id: 9 }, parameters: [], datarows: [] });
+    expect(unpack(await get({ test_dataset_id: 5 })).error.message).toBe("Test dataset 5 was not found in project 8");
+    expect(unpack(await get({ test_dataset_id: 404 })).error.message).toBe("Test dataset 404 was not found in project 8");
+    expect(unpack(await get({ test_case_id: 404 })).error.message).toBe("Test case not found");
+    expect(unpack(await get({ test_case_id: 1724 })).error.message).toBe(
+      "Test case 1724 has no test dataset. Create one with create_test_dataset and test_case_id, or link one with link_test_dataset.",
+    );
+    links.set(1725, [3, 6]);
+    expect(unpack(await get({ test_case_id: 1725 })).error.message).toBe('Test case 1725 has 2 test datasets: "Users" (ID 3), "Logins" (ID 6). Get one with test_dataset_id.');
+    expect(writes()).toEqual([]);
+  });
+
+  it.each([
+    [{}, "Give either test_dataset_id or test_case_id"],
+    [{ test_dataset_id: 6, test_case_id: 2 }, "Give either test_dataset_id or test_case_id"],
+  ])("needs exactly one ID: %j", async (input, message) => {
+    expect(unpack(await get(input)).error.message).toBe(message);
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    [{ test_dataset_id: 0 }],
+    [{ test_case_id: "2" }],
+    [{ test_dataset_id: 6, name: "Logins" }],
+  ])("validates the input shape: %j", async (input) => {
+    expect(getTestDatasetSchema.safeParse(input).success).toBe(false);
+    expect(unpack(await get(input)).error.code).toBe("VALIDATION_ERROR");
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("list_test_datasets", () => {
+  it("lists the datasets of the project with their columns and number of rows, without the rows", async () => {
+    const result = await list({});
+    expect(result.isError).toBeUndefined();
+    expect(unpack(result)).toEqual({
+      testDatasets: [
+        { id: 1, name: "fff", isBddManaged: false, columns: ["user"], rowCount: 1 },
+        { id: 3, name: "Users", isBddManaged: false, columns: ["username"], rowCount: 1 },
+        { id: 6, name: "Logins", isBddManaged: false, columns: ["username", "password"], rowCount: 1 },
+      ],
+    });
+    expect(calls.map(call => `${call.method} ${call.url.pathname}?${call.url.searchParams}`)).toEqual([
+      `GET /testdatasets?project=8&_limit=100&_start=0&_sort=id%3AASC&token=${context.apiToken}`,
+    ]);
+  });
+
+  it("passes the name filter to the API and reads every page", async () => {
+    expect(unpack(await list({ name_contains: " LOG " })).testDatasets.map((row: ApiRecord) => row.name)).toEqual(["Logins"]);
+    expect(calls[0]!.url.searchParams.get("name_contains")).toBe("LOG");
+
+    calls = [];
+    for (let id = 100; id < 250; id++) datasets.set(id, { id, name: `Batch ${id}`, project, parameters: [{ key: 1, field: "n" }], datarows: [{ 1: String(id) }] });
+    const all = unpack(await list({ project_id: 8, name_contains: "batch" })).testDatasets;
+    expect(all).toHaveLength(150);
+    expect(all[149]).toEqual({ id: 249, name: "Batch 249", isBddManaged: false, columns: ["n"], rowCount: 1 });
+    expect(calls.map(call => call.url.searchParams.get("_start"))).toEqual(["0", "100"]);
+    expect(writes()).toEqual([]);
+  });
+
+  it.each([
+    [{ name_contains: " " }],
+    [{ name: "Logins" }],
+    [{ project_id: -1 }],
+  ])("validates the input shape: %j", async (input) => {
+    expect(listTestDatasetsSchema.safeParse(input).success).toBe(false);
+    expect(unpack(await list(input)).error.code).toBe("VALIDATION_ERROR");
+    expect(calls).toEqual([]);
   });
 });
 
