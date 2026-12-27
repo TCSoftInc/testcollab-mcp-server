@@ -131,7 +131,7 @@ export const listTestPlansSchema = z.object({
     .record(z.unknown())
     .optional()
     .describe(
-      "Advanced raw filter object (Strapi-style query keys, e.g. title_contains, created_at_gte, created_by, test_plan_folder, release)"
+      "Advanced raw filter object (query keys, e.g. title_contains, created_at_gte, created_by, test_plan_folder, release)"
     ),
 });
 
@@ -292,7 +292,7 @@ Example:
       filter: {
         type: "object",
         description:
-          "Advanced raw filter object (Strapi-style query keys), merged with explicit filters",
+          "Advanced raw filter object (query keys), merged with explicit filters",
         additionalProperties: true,
       },
     },
